@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import requests
 import streamlit as st
 from google import genai
+from google.genai import types, errors
 
 
 # =====================================================
@@ -23,7 +24,12 @@ st.set_page_config(
     layout="wide"
 )
 
+# Keep the primary model configurable in Streamlit Cloud / environment variables.
+# Gemini 3.8 Flash remains the primary model; the fallback is used only for
+# temporary service-capacity errors (503), not for invalid keys or bad requests.
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash")
+TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
 try:
     API_KEY = st.secrets.get(
@@ -115,15 +121,49 @@ def cached_ai_response(prompt, model, key_fingerprint):
     if not api_key:
         raise RuntimeError("Gemini API key is unavailable.")
 
-    client = genai.Client(api_key=api_key)
-
-    response = client.models.generate_content(
-        model=model,
-        contents=prompt
+    # The Google Gen AI SDK supports bounded exponential-backoff retries.
+    # This handles temporary 429/5xx errors without creating an unbounded loop.
+    retry_options = types.HttpRetryOptions(
+        attempts=4,
+        initial_delay=1.0,
+        max_delay=12.0,
+        http_status_codes=sorted(TRANSIENT_HTTP_CODES)
+    )
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(retry_options=retry_options)
     )
 
-    if not response.text:
-        raise ValueError("The AI model returned no text.")
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt
+        )
+    except errors.APIError as exc:
+        status_code = getattr(exc, "code", None)
+
+        # 503 is a capacity/availability problem. Try the configured
+        # fallback model once after the SDK's bounded retries are exhausted.
+        if status_code == 503 and FALLBACK_MODEL and FALLBACK_MODEL != model:
+            try:
+                response = client.models.generate_content(
+                    model=FALLBACK_MODEL,
+                    contents=prompt
+                )
+            except Exception as fallback_exc:
+                raise RuntimeError(
+                    f"Primary model '{model}' returned HTTP 503 after retries. "
+                    f"Fallback model '{FALLBACK_MODEL}' also failed: "
+                    f"{type(fallback_exc).__name__}: {fallback_exc}"
+                ) from fallback_exc
+        else:
+            raise
+
+    if not getattr(response, "text", None):
+        raise ValueError(
+            f"The AI model '{model}' returned an empty response. "
+            "Please retry or check the model/API configuration."
+        )
 
     return response.text
 
@@ -516,33 +556,41 @@ def run_signaldesk(company, industry, product):
         "errors": []
     }
 
+    current_stage = "Initialising"
     try:
         with st.status("Running four specialist agents...", expanded=True) as status:
 
-            st.write("1/4 — Signal Hunter")
+            current_stage = "1/4 — Signal Hunter"
+            st.write(current_stage)
             signals = signal_hunter(company, industry, product)
             report["steps"]["signal_hunter"] = signals
 
-            st.write("2/4 — Company Analyst")
+            current_stage = "2/4 — Company Analyst"
+            st.write(current_stage)
             analyst = company_analyst(
                 company, industry, product, signals
             )
             report["steps"]["company_analyst"] = analyst
 
-            st.write("Retrieving public news")
+            current_stage = "Public news retrieval"
+            st.write(current_stage)
             try:
                 sources = fetch_public_evidence(company, industry)
             except Exception as exc:
                 sources = []
-                report["errors"].append(str(exc))
+                report["errors"].append(
+                    f"Public news retrieval warning: {type(exc).__name__}: {exc}"
+                )
 
             report["steps"]["public_sources"] = sources
 
-            st.write("3/4 — Evidence Auditor")
+            current_stage = "3/4 — Evidence Auditor"
+            st.write(current_stage)
             audit = evidence_auditor(company, analyst, sources)
             report["steps"]["evidence_auditor"] = audit
 
-            st.write("4/4 — Sales Strategist")
+            current_stage = "4/4 — Sales Strategist"
+            st.write(current_stage)
             sales = sales_strategist(
                 company, industry, product, audit
             )
@@ -553,8 +601,9 @@ def run_signaldesk(company, industry, product):
 
     except Exception as exc:
         report["status"] = "failed"
+        report["failed_stage"] = current_stage
         report["errors"].append(
-            f"{type(exc).__name__}: {exc}"
+            f"{current_stage}: {type(exc).__name__}: {exc}"
         )
 
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
@@ -581,7 +630,8 @@ with st.sidebar:
     )
     st.divider()
     st.markdown("**RESEARCH SETTINGS**")
-    st.caption(f"Model: `{MODEL}`")
+    st.caption(f"Primary model: `{MODEL}`")
+    st.caption(f"Fallback model: `{FALLBACK_MODEL}`")
     if demo_mode:
         st.success("Demo mode · No API calls")
     else:
@@ -637,8 +687,22 @@ if "latest_report" in st.session_state:
         st.error("The workflow did not complete.")
         for error in report.get("errors", []):
             st.write(error)
-        if any(marker in " ".join(report.get("errors", [])).upper() for marker in ["429", "RESOURCE_EXHAUSTED", "QUOTA"]):
-            st.warning("Gemini quota is exhausted. Enable Demo mode to explore the interface without API calls. Live research can resume when quota is available.")
+        error_text = " ".join(report.get("errors", [])).upper()
+        if "503" in error_text or "UNAVAILABLE" in error_text:
+            st.warning(
+                "The primary Gemini model was temporarily unavailable. "
+                "SignalDesk now retries transient API failures and attempts "
+                "the configured fallback model. If both models are unavailable, "
+                "wait a little and try again, or enable Demo mode."
+            )
+        elif any(marker in error_text for marker in ["429", "RESOURCE_EXHAUSTED", "QUOTA"]):
+            st.warning(
+                "Gemini returned a rate-limit or quota error. A 429 is different "
+                "from a 503: check the API project's usage and limits. "
+                "Enable Demo mode to explore the dashboard without API calls."
+            )
+        if report.get("failed_stage"):
+            st.caption(f"Failed at: {report['failed_stage']}")
     else:
         is_demo = report.get("status") == "demo"
         if is_demo:
