@@ -4,7 +4,9 @@ import os
 import json
 import re
 import hashlib
+import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import quote
 from datetime import datetime, timezone
 
@@ -157,35 +159,36 @@ st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
 :root {
-  --sd-bg:#090b12; --sd-panel:#111521; --sd-panel-2:#151b2a;
-  --sd-border:#252c3d; --sd-ink:#edf0fa; --sd-muted:#9aa4ba;
-  --sd-purple:#8b7cff; --sd-cyan:#67d9ff; --sd-green:#45d6a0;
+  --sd-bg:#080a11; --sd-panel:#101522; --sd-panel-2:#171e2e;
+  --sd-border:rgba(157,169,199,.16); --sd-ink:#f2f4fb; --sd-muted:#9aa6bd;
+  --sd-purple:#9a8cff; --sd-cyan:#75ddf5; --sd-green:#55dfad;
 }
 html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
-.stApp { background:radial-gradient(ellipse at 80% -10%, #1b1c3a 0%, #090b12 42%); color:var(--sd-ink); }
-[data-testid="stHeader"] { background:rgba(9,11,18,.82); }
-.block-container { max-width:1480px; padding-top:1.8rem; padding-bottom:3rem; }
-[data-testid="stSidebar"] { background:#0d1019; border-right:1px solid var(--sd-border); }
+.stApp { background:radial-gradient(ellipse at 78% -12%, rgba(91,76,180,.22) 0%, transparent 38%), radial-gradient(ellipse at 5% 35%, rgba(35,105,139,.10) 0%, transparent 32%), #080a11; color:var(--sd-ink); }
+[data-testid="stHeader"] { background:rgba(8,10,17,.78); backdrop-filter:blur(16px); }
+.block-container { max-width:1500px; padding-top:2.1rem; padding-bottom:4rem; }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#0e1220,#090c14); border-right:1px solid var(--sd-border); }
 [data-testid="stSidebar"] .block-container { padding-top:1.6rem; }
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
 [data-testid="stSidebar"] label { color:var(--sd-ink); }
 .sd-brand { display:flex; align-items:center; gap:12px; margin-bottom:1.5rem; }
-.sd-logo { background:linear-gradient(135deg,#a59aff,#5d73ff); color:#fff; border-radius:14px; width:44px; height:44px; display:flex; align-items:center; justify-content:center; font-size:23px; box-shadow:0 0 28px #7568e544; }
-.sd-brand-name { font-family:Manrope,sans-serif; font-weight:800; font-size:1.35rem; letter-spacing:-.6px; color:#f4f5ff; }
+.sd-logo { background:linear-gradient(135deg,#b4aaff 0%,#7566ef 48%,#477dff 100%); color:#fff; border-radius:15px; width:46px; height:46px; display:flex; align-items:center; justify-content:center; font-size:23px; box-shadow:0 8px 28px #7568e555; }
+.sd-brand-name { font-family:Manrope,sans-serif; font-weight:800; font-size:1.38rem; letter-spacing:-.7px; color:#f7f8ff; }
 .sd-subtitle,.sd-muted { color:var(--sd-muted); font-size:.88rem; }
-.sd-eyebrow { text-transform:uppercase; letter-spacing:2px; font-size:.72rem; color:var(--sd-cyan); font-weight:700; }
-.sd-title { font-family:Manrope,sans-serif; font-size:2.15rem; font-weight:800; letter-spacing:-1px; color:#f3f5ff; margin:.18rem 0 .25rem; }
-.sd-description { color:var(--sd-muted); margin-bottom:1.2rem; }
-.sd-card { background:linear-gradient(145deg,rgba(22,28,43,.98),rgba(15,19,30,.98)); border:1px solid var(--sd-border); border-radius:18px; padding:20px 22px; box-shadow:0 12px 34px rgba(0,0,0,.18); height:100%; }
+.sd-eyebrow { text-transform:uppercase; letter-spacing:2.4px; font-size:.69rem; color:var(--sd-cyan); font-weight:800; }
+.sd-title { font-family:Manrope,sans-serif; font-size:2.35rem; font-weight:800; letter-spacing:-1.25px; color:#f7f8ff; margin:.22rem 0 .35rem; }
+.sd-description { color:var(--sd-muted); margin-bottom:1.35rem; line-height:1.65; }
+.sd-card { background:linear-gradient(145deg,rgba(23,30,47,.92),rgba(13,18,30,.96)); border:1px solid var(--sd-border); border-radius:20px; padding:22px 24px; box-shadow:0 18px 48px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.025); height:100%; transition:border-color .2s ease, transform .2s ease; }
+.sd-card:hover { border-color:rgba(154,140,255,.34); transform:translateY(-2px); }
 .sd-card-title { font-family:Manrope,sans-serif; font-size:1rem; font-weight:750; color:#f0f2ff; margin-bottom:9px; }
 .sd-agent-icon { width:42px; height:42px; display:flex; align-items:center; justify-content:center; border-radius:13px; background:#24213e; color:var(--sd-purple); font-size:21px; margin-bottom:12px; border:1px solid #39335f; }
 .sd-pill { display:inline-block; padding:4px 10px; border-radius:99px; background:#25213e; color:#b9b0ff; border:1px solid #3b3561; font-size:.75rem; font-weight:700; }
 .sd-opportunity { padding:13px 0; border-bottom:1px solid #252b3a; }
 .sd-opportunity:last-child { border-bottom:0; }
-.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button { border-radius:11px; min-height:44px; font-weight:700; border:1px solid #30374b; background:#171d2b; color:#edf0fa; }
-.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] { background:linear-gradient(105deg,#7767f4,#526dff); border:0; color:white; box-shadow:0 5px 18px #6256e633; }
-.stButton > button:hover, .stDownloadButton > button:hover { border-color:var(--sd-purple); color:white; }
-[data-testid="stMetric"] { background:linear-gradient(145deg,#151b29,#101521); border:1px solid var(--sd-border); padding:16px 18px; border-radius:16px; box-shadow:0 8px 24px rgba(0,0,0,.14); }
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button { border-radius:12px; min-height:46px; font-weight:700; border:1px solid var(--sd-border); background:linear-gradient(145deg,#1a2132,#131a28); color:#edf0fa; transition:all .18s ease; }
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] { background:linear-gradient(105deg,#8c7cf6,#5878f5); border:0; color:white; box-shadow:0 8px 24px #6256e644; }
+.stButton > button:hover, .stDownloadButton > button:hover { border-color:var(--sd-purple); color:white; transform:translateY(-1px); }
+[data-testid="stMetric"] { background:linear-gradient(145deg,rgba(24,31,48,.96),rgba(14,19,31,.96)); border:1px solid var(--sd-border); padding:18px 20px; border-radius:18px; box-shadow:0 12px 30px rgba(0,0,0,.18); }
 [data-testid="stMetricLabel"] { color:var(--sd-muted); }
 [data-testid="stMetricValue"] { color:#f4f5ff; font-family:Manrope,sans-serif; font-weight:800; }
 [data-baseweb="tab-list"] { gap:8px; background:transparent; }
@@ -199,7 +202,10 @@ html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
 [data-testid="stAlert"] { background:#151b29; border:1px solid var(--sd-border); color:var(--sd-ink); }
 [data-testid="stCaptionContainer"] { color:var(--sd-muted); }
 hr { border-color:var(--sd-border); }
-@media (max-width:800px) { .sd-title {font-size:1.65rem;} .sd-card {padding:16px;} }
+[data-testid="stProgress"] > div > div { background:linear-gradient(90deg,#8d7cf6,#69d8f4); }
+[data-testid="stStatusWidget"] { border:1px solid var(--sd-border); border-radius:16px; background:rgba(17,22,35,.78); }
+[data-testid="stForm"] { box-shadow:0 14px 36px rgba(0,0,0,.16); }
+@media (max-width:800px) { .sd-title {font-size:1.75rem;} .sd-card {padding:16px;} .block-container {padding-top:1.2rem;} }
 </style>
 """, unsafe_allow_html=True)
 
@@ -237,9 +243,9 @@ def cached_ai_response(prompt, model, key_fingerprint):
     # The Google Gen AI SDK supports bounded exponential-backoff retries.
     # This handles temporary 429/5xx errors without creating an unbounded loop.
     retry_options = types.HttpRetryOptions(
-        attempts=4,
-        initial_delay=1.0,
-        max_delay=12.0,
+        attempts=2,
+        initial_delay=0.7,
+        max_delay=4.0,
         http_status_codes=sorted(TRANSIENT_HTTP_CODES)
     )
     client = genai.Client(
@@ -328,68 +334,54 @@ def ask_agent_json(prompt):
 
 @st.cache_data(ttl=3600, max_entries=100)
 def fetch_public_evidence(company, industry, limit=10):
+    """Fetch both public RSS feeds concurrently and merge unique records."""
     query = quote(f'"{company}" {industry}')
-
     feeds = [
-        (
-            "Google News",
-            "https://news.google.com/rss/search?q="
-            + query + "&hl=en-IN&gl=IN&ceid=IN:en"
-        ),
-        (
-            "Bing News",
-            "https://www.bing.com/news/search?q="
-            + query + "&format=rss"
-        )
+        ("Google News", "https://news.google.com/rss/search?q=" + query + "&hl=en-IN&gl=IN&ceid=IN:en"),
+        ("Bing News", "https://www.bing.com/news/search?q=" + query + "&format=rss")
     ]
 
-    errors = []
+    def fetch_feed(provider, url):
+        response = requests.get(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 SignalDeskAI/1.0"},
+            timeout=8
+        )
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+        articles = []
+        for item in root.findall(".//item"):
+            title = item.findtext("title", "").strip()
+            link = item.findtext("link", "").strip()
+            published = item.findtext("pubDate", "").strip()
+            source = item.find("source")
+            if title and link:
+                articles.append({
+                    "title": title,
+                    "url": link,
+                    "published": published,
+                    "publisher": source.text.strip() if source is not None and source.text else provider
+                })
+            if len(articles) >= limit:
+                break
+        return articles
 
-    for provider, url in feeds:
-        try:
-            response = requests.get(
-                url,
-                headers={"User-Agent": "Mozilla/5.0 SignalDeskAI/1.0"},
-                timeout=15
-            )
-            response.raise_for_status()
+    articles, failures, seen = [], [], set()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {pool.submit(fetch_feed, provider, url): provider for provider, url in feeds}
+        for future in as_completed(futures):
+            provider = futures[future]
+            try:
+                for article in future.result():
+                    if article["url"] not in seen:
+                        seen.add(article["url"])
+                        articles.append(article)
+            except Exception as exc:
+                failures.append(f"{provider}: {type(exc).__name__}: {exc}")
 
-            root = ET.fromstring(response.content)
-            articles = []
-
-            for item in root.findall(".//item"):
-                title = item.findtext("title", "").strip()
-                link = item.findtext("link", "").strip()
-                published = item.findtext("pubDate", "").strip()
-                source = item.find("source")
-
-                if title and link:
-                    articles.append({
-                        "title": title,
-                        "url": link,
-                        "published": published,
-                        "publisher": (
-                            source.text.strip()
-                            if source is not None and source.text
-                            else provider
-                        )
-                    })
-
-                if len(articles) >= limit:
-                    break
-
-            if articles:
-                return articles
-
-            errors.append(f"{provider}: no articles returned")
-
-        except Exception as exc:
-            errors.append(
-                f"{provider}: {type(exc).__name__}: {exc}"
-            )
-
-    raise RuntimeError("News retrieval failed: " + " | ".join(errors))
-
+    if not articles and failures:
+        raise RuntimeError("News retrieval failed: " + " | ".join(failures))
+    return articles[:limit]
 
 # =====================================================
 # 4. AGENT 1 — SIGNAL HUNTER
@@ -522,6 +514,114 @@ def sales_strategist(company, industry, product, audit):
     """
 
     return ask_agent_json(prompt)
+
+
+
+# =====================================================
+# 7A. TWO-STAGE AGENT ORCHESTRATION
+# =====================================================
+
+def research_and_analyse(company, industry, product):
+    """Stage 1: preserve Signal Hunter and Company Analyst roles in one model call."""
+    prompt = f"""
+    You are coordinating two specialist agents for account research.
+
+    TARGET
+    Company: {company}
+    Industry: {industry}
+    Offering: {product}
+
+    AGENT 1 — SIGNAL HUNTER
+    Identify five plausible buying-signal hypotheses worth investigating.
+    Do not claim these are real company events. For each include:
+    signal, why_it_matters, evidence_needed, confidence.
+
+    AGENT 2 — COMPANY ANALYST
+    Evaluate each signal against the offering. For each opportunity include:
+    signal, business_implication, relevance_score (1-10),
+    evidence_status (initially unverified), evidence_gap,
+    next_research_action.
+    Include an overall_assessment and recommended_next_step.
+
+    Return ONLY valid JSON with this exact structure:
+    {{
+      "signals": [{{"signal":"", "why_it_matters":"", "evidence_needed":"", "confidence":"low"}}],
+      "analysis": {{
+        "company": "{company}",
+        "product_sold": "{product}",
+        "opportunities": [],
+        "overall_assessment": "",
+        "recommended_next_step": ""
+      }}
+    }}
+    Treat signals as hypotheses. A relevance score is not purchase probability.
+    """
+
+    result = ask_agent_json(prompt)
+    if not isinstance(result, dict) or not isinstance(result.get("signals"), list) or not isinstance(result.get("analysis"), dict):
+        raise ValueError("Research stage returned an unexpected JSON structure.")
+    return result["signals"], result["analysis"]
+
+
+def verify_and_recommend(company, industry, product, analyst, sources):
+    """Stage 2: preserve Evidence Auditor and Sales Strategist roles in one model call."""
+    compact_sources = [
+        {key: item.get(key, "") for key in ("title", "url", "published", "publisher")}
+        for item in sources[:10]
+    ]
+    prompt = f"""
+    You are coordinating two specialist agents. Use only the supplied material.
+
+    COMPANY: {company}
+    INDUSTRY: {industry}
+    OFFERING: {product}
+
+    COMPANY ANALYST OUTPUT:
+    {json.dumps(analyst, ensure_ascii=False)}
+
+    PUBLIC NEWS RECORDS (headlines and metadata only; not full article text):
+    {json.dumps(compact_sources, ensure_ascii=False)}
+
+    AGENT 3 — EVIDENCE AUDITOR
+    Audit every opportunity against the supplied records. Allowed statuses:
+    supported, partially_supported, unsupported, no_relevant_source.
+    For each include: signal, evidence_status, supporting_sources (exact URLs
+    from supplied records only), evidence_explanation, unsupported_assumptions,
+    follow_up_needed. Also include overall_evidence_quality, research_gaps,
+    recommended_follow_up. A headline is not proof of buying intent.
+    Do not claim to have read full articles.
+
+    AGENT 4 — SALES STRATEGIST
+    Use the evidence audit to create: opportunity_priority, rationale,
+    discovery_questions, next_action, outreach_draft, evidence_caveat.
+    Prioritise evidence-backed opportunities. If evidence is weak, recommend
+    further research. Never invent company facts or contact details.
+
+    Return ONLY valid JSON:
+    {{
+      "audit": {{
+        "company": "{company}",
+        "audited_opportunities": [],
+        "overall_evidence_quality": "",
+        "research_gaps": [],
+        "recommended_follow_up": ""
+      }},
+      "strategy": {{
+        "company": "{company}",
+        "opportunity_priority": "",
+        "rationale": "",
+        "discovery_questions": [],
+        "next_action": "",
+        "outreach_draft": "",
+        "evidence_caveat": ""
+      }}
+    }}
+    """
+
+    result = ask_agent_json(prompt)
+    if not isinstance(result, dict) or not isinstance(result.get("audit"), dict) or not isinstance(result.get("strategy"), dict):
+        raise ValueError("Verification stage returned an unexpected JSON structure.")
+    return result["audit"], result["strategy"]
 
 
 # =====================================================
@@ -659,6 +759,7 @@ def build_demo_report(company, industry, product):
 # =====================================================
 
 def run_signaldesk(company, industry, product):
+    started = time.perf_counter()
     report = {
         "company": company,
         "industry": industry,
@@ -666,53 +767,50 @@ def run_signaldesk(company, industry, product):
         "status": "running",
         "started_at": datetime.now(timezone.utc).isoformat(),
         "steps": {},
+        "timings": {},
         "errors": []
     }
 
     current_stage = "Initialising"
     try:
-        with st.status("Running four specialist agents...", expanded=True) as status:
+        with st.status("Running four specialist agents in two coordinated stages…", expanded=True) as status:
+            # Start public evidence retrieval while the first AI stage runs.
+            current_stage = "Parallel research + news retrieval"
+            st.write("**Stage 1 of 2 · Discover & analyse**")
+            st.caption("Signal Hunter and Company Analyst are coordinated in one model request; news feeds run in parallel.")
+            stage_started = time.perf_counter()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                news_future = pool.submit(fetch_public_evidence, company, industry)
+                signals, analyst = research_and_analyse(company, industry, product)
+                report["timings"]["stage_1_seconds"] = round(time.perf_counter() - stage_started, 2)
+                report["steps"]["signal_hunter"] = signals
+                report["steps"]["company_analyst"] = analyst
 
-            current_stage = "1/4 — Signal Hunter"
-            st.write(current_stage)
-            signals = signal_hunter(company, industry, product)
-            report["steps"]["signal_hunter"] = signals
+                current_stage = "Public news retrieval"
+                try:
+                    sources = news_future.result()
+                except Exception as exc:
+                    sources = []
+                    report["errors"].append(
+                        f"Public news retrieval warning: {type(exc).__name__}: {exc}"
+                    )
+                report["steps"]["public_sources"] = sources
 
-            current_stage = "2/4 — Company Analyst"
-            st.write(current_stage)
-            analyst = company_analyst(
-                company, industry, product, signals
-            )
-            report["steps"]["company_analyst"] = analyst
-
-            current_stage = "Public news retrieval"
-            st.write(current_stage)
-            try:
-                sources = fetch_public_evidence(company, industry)
-            except Exception as exc:
-                sources = []
-                report["errors"].append(
-                    f"Public news retrieval warning: {type(exc).__name__}: {exc}"
-                )
-
-            report["steps"]["public_sources"] = sources
-
-            current_stage = "3/4 — Evidence Auditor"
-            st.write(current_stage)
-            audit = evidence_auditor(company, analyst, sources)
+            current_stage = "Verify & recommend"
+            st.write("**Stage 2 of 2 · Verify & recommend**")
+            st.caption("Evidence Auditor and Sales Strategist now work from the same verified research context.")
+            stage_started = time.perf_counter()
+            audit, sales = verify_and_recommend(company, industry, product, analyst, sources)
+            report["timings"]["stage_2_seconds"] = round(time.perf_counter() - stage_started, 2)
             report["steps"]["evidence_auditor"] = audit
-
-            current_stage = "4/4 — Sales Strategist"
-            st.write(current_stage)
-            sales = sales_strategist(
-                company, industry, product, audit
-            )
             report["steps"]["sales_strategist"] = sales
 
+            report["timings"]["total_seconds"] = round(time.perf_counter() - started, 2)
             report["status"] = "completed"
-            status.update(label="Workflow completed", state="complete")
+            status.update(label=f"Research completed in {report['timings']['total_seconds']:.1f}s", state="complete")
 
     except Exception as exc:
+        report["timings"]["total_seconds"] = round(time.perf_counter() - started, 2)
         report["status"] = "failed"
         report["failed_stage"] = current_stage
         report["errors"].append(
@@ -721,7 +819,6 @@ def run_signaldesk(company, industry, product):
 
     report["finished_at"] = datetime.now(timezone.utc).isoformat()
     return report
-
 
 # =====================================================
 # 10. DASHBOARD — REDESIGNED UI
@@ -957,6 +1054,13 @@ if "latest_report" in st.session_state:
             st.write("Finished:", report.get("finished_at", "Not recorded"))
             st.write("Warnings:", report.get("errors", []))
             st.write("Completed stages:", list(steps.keys()))
+            timings = report.get("timings", {})
+            if timings:
+                st.markdown("**Performance breakdown**")
+                t1, t2, t3 = st.columns(3)
+                t1.metric("Stage 1 · Discover", f"{timings.get('stage_1_seconds', 0):.1f}s")
+                t2.metric("Stage 2 · Verify", f"{timings.get('stage_2_seconds', 0):.1f}s")
+                t3.metric("Total runtime", f"{timings.get('total_seconds', 0):.1f}s")
             with st.expander("View full JSON report"):
                 st.json(report)
 
