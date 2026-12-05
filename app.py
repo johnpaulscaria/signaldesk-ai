@@ -922,7 +922,8 @@ with st.container(border=True):
         with c2:
             industry = st.text_input("Industry", value="IT services and data centers")
         product = st.text_input("What are you selling?", value="Industrial energy audits", placeholder="Product or service")
-        submitted = st.form_submit_button("✦  Run company analysis", type="primary", use_container_width=True)
+        st.caption("Privacy: do not enter personal data or confidential customer/CRM records. Prompts are processed by the configured AI provider; verify generated signals against the linked public sources.")
+        submitted = st.form_submit_button("✦  Enrich this account", type="primary", use_container_width=True)
 
 if submitted:
     if not company.strip() or not industry.strip() or not product.strip():
