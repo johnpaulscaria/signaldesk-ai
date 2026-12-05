@@ -129,6 +129,28 @@ with st.sidebar:
             st.session_state.pop("sd_refresh_token", None)
             st.session_state.pop("latest_report", None)
             st.rerun()
+    with st.expander("Your saved research", expanded=False):
+        try:
+            saved_reports = load_user_reports()
+            if saved_reports:
+                report_ids = [row["id"] for row in saved_reports]
+                report_lookup = {row["id"]: row for row in saved_reports}
+                selected_report_id = st.selectbox(
+                    "Recent reports",
+                    report_ids,
+                    format_func=lambda rid: (
+                        report_lookup[rid]["company"] + " · " +
+                        report_lookup[rid]["created_at"][:10]
+                    )
+                )
+                if st.button("Open saved report", use_container_width=True):
+                    st.session_state["latest_report"] = report_lookup[selected_report_id]["report"]
+                    st.session_state["_saved_report_started_at"] = st.session_state["latest_report"].get("started_at")
+                    st.rerun()
+            else:
+                st.caption("Your completed research reports will appear here.")
+        except Exception as exc:
+            st.caption(f"Could not load saved reports: {exc}")
 
 # Custom visual system
 st.markdown("""
@@ -753,10 +775,10 @@ if submitted:
         st.session_state["latest_report"] = run_signaldesk(company.strip(), industry.strip(), product.strip())
 
     saved_report = st.session_state.get("latest_report", {})
-    if saved_report.get("status") in ("completed", "demo") and not st.session_state.get("_saved_current_report"):
+    if saved_report.get("status") in ("completed", "demo") and st.session_state.get("_saved_report_started_at") != saved_report.get("started_at"):
         try:
             save_report_for_user(saved_report, user.id)
-            st.session_state["_saved_current_report"] = True
+            st.session_state["_saved_report_started_at"] = saved_report.get("started_at")
             st.toast("Report saved to your private workspace.")
         except Exception as exc:
             st.warning(f"Report ran, but could not be saved: {exc}")
