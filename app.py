@@ -96,28 +96,75 @@ if user is None:
     st.markdown('<div class="sd-eyebrow">PRIVATE SALES INTELLIGENCE WORKSPACE</div>', unsafe_allow_html=True)
     st.markdown('<div class="sd-title">Welcome to SignalDesk AI</div>', unsafe_allow_html=True)
     st.markdown('<div class="sd-description">Create an account to keep your research private and available when you return.</div>', unsafe_allow_html=True)
-    auth_mode = st.radio("Account", ["Sign in", "Create account"], horizontal=True)
-    with st.form("signaldesk_auth_form"):
-        email = st.text_input("Email address")
-        password = st.text_input("Password", type="password")
-        auth_submit = st.form_submit_button(auth_mode, type="primary", use_container_width=True)
-    if auth_submit:
-        try:
-            if auth_mode == "Create account":
-                result = supabase.auth.sign_up({"email": email.strip(), "password": password})
-                if getattr(result, "session", None):
-                    persist_auth_session(result.session)
-                    st.success("Account created. You are signed in.")
-                    st.rerun()
+    auth_mode = st.radio("Account", ["Sign in", "Create account", "Forgot password"], horizontal=True)
+
+    if auth_mode == "Forgot password":
+        st.caption("Enter your account email. We will send a recovery code so you can set a new password.")
+        with st.form("signaldesk_reset_request_form"):
+            reset_email = st.text_input("Account email address", value="").strip()
+            reset_submit = st.form_submit_button("Send recovery email", type="primary", use_container_width=True)
+        if reset_submit:
+            try:
+                if not reset_email or "@" not in reset_email:
+                    st.error("Enter a valid email address.")
                 else:
-                    st.success("Account created. Check your email for the confirmation link, then return here to sign in.")
-            else:
-                result = supabase.auth.sign_in_with_password({"email": email.strip(), "password": password})
-                if result.session:
-                    persist_auth_session(result.session)
-                    st.rerun()
-        except Exception as exc:
-            st.error(f"Authentication failed: {exc}")
+                    supabase.auth.reset_password_for_email(reset_email)
+                    st.session_state["sd_reset_email"] = reset_email
+                    st.success("If an account exists for that address, a recovery email has been sent. Check your inbox and spam folder.")
+            except Exception as exc:
+                st.error(f"Could not send the recovery email: {exc}")
+
+        with st.form("signaldesk_reset_complete_form"):
+            st.markdown("**Already received the recovery email?**")
+            recovery_email = st.text_input("Account email", value=st.session_state.get("sd_reset_email", ""))
+            recovery_code = st.text_input("6-digit recovery code", max_chars=6)
+            new_password = st.text_input("New password", type="password")
+            confirm_password = st.text_input("Confirm new password", type="password")
+            complete_reset = st.form_submit_button("Set new password", type="primary", use_container_width=True)
+        if complete_reset:
+            try:
+                if not recovery_email or not recovery_code or not new_password:
+                    st.error("Complete all fields.")
+                elif new_password != confirm_password:
+                    st.error("The passwords do not match.")
+                elif len(new_password) < 8:
+                    st.error("Use a password with at least 8 characters.")
+                else:
+                    verified = supabase.auth.verify_otp({
+                        "email": recovery_email.strip(),
+                        "token": recovery_code.strip(),
+                        "type": "recovery"
+                    })
+                    if getattr(verified, "session", None):
+                        persist_auth_session(verified.session)
+                    supabase.auth.update_user({"password": new_password})
+                    st.session_state.pop("sd_reset_email", None)
+                    st.success("Password updated. You can now sign in with your new password.")
+            except Exception as exc:
+                st.error(f"Password reset failed: {exc}")
+
+    else:
+        with st.form("signaldesk_auth_form"):
+            email = st.text_input("Email address")
+            password = st.text_input("Password", type="password")
+            auth_submit = st.form_submit_button(auth_mode, type="primary", use_container_width=True)
+        if auth_submit:
+            try:
+                if auth_mode == "Create account":
+                    result = supabase.auth.sign_up({"email": email.strip(), "password": password})
+                    if getattr(result, "session", None):
+                        persist_auth_session(result.session)
+                        st.success("Account created. You are signed in.")
+                        st.rerun()
+                    else:
+                        st.success("Account created. Check your email for the confirmation link, then return here to sign in.")
+                else:
+                    result = supabase.auth.sign_in_with_password({"email": email.strip(), "password": password})
+                    if result.session:
+                        persist_auth_session(result.session)
+                        st.rerun()
+            except Exception as exc:
+                st.error(f"Authentication failed: {exc}")
     st.caption("Each account has its own private reports. Passwords are handled by Supabase Auth.")
     st.stop()
 
