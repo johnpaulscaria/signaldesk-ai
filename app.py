@@ -108,7 +108,10 @@ if user is None:
                 if not reset_email or "@" not in reset_email:
                     st.error("Enter a valid email address.")
                 else:
-                    supabase.auth.reset_password_for_email(reset_email)
+                    supabase.auth.reset_password_for_email(
+                        reset_email,
+                        options={"redirect_to": "https://signaldesk-ai-lrjbtizd6e2wgzxqm8yccv.streamlit.app"}
+                    )
                     st.session_state["sd_reset_email"] = reset_email
                     st.success("If an account exists for that address, a recovery email has been sent. Check your inbox and spam folder.")
             except Exception as exc:
