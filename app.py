@@ -53,7 +53,25 @@ except Exception:
     st.stop()
 
 from supabase import create_client
-supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+# Keep Supabase auth state isolated per Streamlit browser session.
+if "_sd_supabase_client" not in st.session_state:
+    st.session_state["_sd_supabase_client"] = create_client(SUPABASE_URL, SUPABASE_KEY)
+supabase = st.session_state["_sd_supabase_client"]
+
+DAILY_REPORT_LIMIT = 3
+
+def daily_report_count(user_id):
+    day_start = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ).isoformat()
+    rows = (supabase.table("reports")
+            .select("id")
+            .eq("user_id", user_id)
+            .gte("created_at", day_start)
+            .limit(DAILY_REPORT_LIMIT + 1)
+            .execute().data or [])
+    return len(rows)
 
 def persist_auth_session(session):
     st.session_state["sd_access_token"] = session.access_token
@@ -93,7 +111,7 @@ def load_user_reports():
 
 user = current_user()
 if user is None:
-    st.markdown('<div class="sd-eyebrow">PRIVATE SALES INTELLIGENCE WORKSPACE</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sd-eyebrow">AI-POWERED CRM ENRICHMENT WORKSPACE</div>', unsafe_allow_html=True)
     st.markdown('<div class="sd-title">Welcome to SignalDesk AI</div>', unsafe_allow_html=True)
     st.markdown('<div class="sd-description">Create an account to keep your research private and available when you return.</div>', unsafe_allow_html=True)
     auth_mode = st.radio("Account", ["Sign in", "Create account", "Forgot password"], horizontal=True)
@@ -168,7 +186,7 @@ if user is None:
                         st.rerun()
             except Exception as exc:
                 st.error(f"Authentication failed: {exc}")
-    st.caption("Each account has its own private reports. Passwords are handled by Supabase Auth.")
+    st.caption("Each account has its own private reports. Passwords are handled by Supabase Auth. Live beta usage is limited to 3 reports per account per UTC day.")
     st.stop()
 
 with st.sidebar:
@@ -268,8 +286,9 @@ demo_mode = st.toggle(
 
 if not demo_mode and not API_KEY:
     st.warning(
-        "Gemini API key not configured. Enable Demo mode "
-        "or configure GEMINI_API_KEY in Streamlit Secrets."
+        "Live AI research is not enabled yet. The app owner must add "
+        "GEMINI_API_KEY in Streamlit Cloud → App settings → Secrets. "
+        "Public users do not need their own API key."
     )
     st.stop()
 
@@ -279,13 +298,13 @@ if not demo_mode and not API_KEY:
 # =====================================================
 
 @st.cache_data(ttl=86400, max_entries=100)
-def cached_ai_response(prompt, model, key_fingerprint):
+def cached_ai_response(prompt, model, key_fingerprint, _api_key):
     """
     Cache identical prompts for 24 hours.
     The API key itself is not stored in the cache key;
     only its fingerprint is used.
     """
-    api_key = st.session_state.get("_signaldesk_api_key")
+    api_key = _api_key
 
     if not api_key:
         raise RuntimeError("Gemini API key is unavailable.")
@@ -341,16 +360,8 @@ def ask_agent(prompt):
     if not API_KEY:
         raise RuntimeError("Gemini API key is missing.")
 
-    # Store the key for the duration of this session.
-    st.session_state["_signaldesk_api_key"] = API_KEY
-
-    fingerprint = hashlib.sha256(
-        API_KEY.encode()
-    ).hexdigest()[:16]
-
-    return cached_ai_response(
-        prompt, MODEL, fingerprint
-    )
+    fingerprint = hashlib.sha256(API_KEY.encode()).hexdigest()[:16]
+    return cached_ai_response(prompt, MODEL, fingerprint, API_KEY)
 
 
 def parse_json(text):
@@ -898,9 +909,9 @@ with st.sidebar:
         st.info("Live mode · Gemini API")
     st.caption("Research outputs are decision support, not verified buying intent.")
 
-st.markdown('<div class="sd-eyebrow">AI-POWERED ACCOUNT RESEARCH</div>', unsafe_allow_html=True)
-st.markdown('<div class="sd-title">Find the signal behind every sale.</div>', unsafe_allow_html=True)
-st.markdown('<div class="sd-description">Research target accounts, evaluate potential opportunities, and plan a more informed first conversation.</div>', unsafe_allow_html=True)
+st.markdown('<div class="sd-eyebrow">AI-POWERED CRM ENRICHMENT</div>', unsafe_allow_html=True)
+st.markdown('<div class="sd-title">Turn company records into sales intelligence.</div>', unsafe_allow_html=True)
+st.markdown('<div class="sd-description">Enrich a target account with public signals, company context, evidence checks and actionable sales recommendations — an intelligence layer designed to complement your CRM.</div>', unsafe_allow_html=True)
 
 with st.container(border=True):
     st.markdown('<div class="sd-card-title">⌕ &nbsp; Research a company</div>', unsafe_allow_html=True)
@@ -916,6 +927,8 @@ with st.container(border=True):
 if submitted:
     if not company.strip() or not industry.strip() or not product.strip():
         st.warning("Complete all three fields to start research.")
+    elif not demo_mode and daily_report_count(user.id) >= DAILY_REPORT_LIMIT:
+        st.warning(f"Free beta limit reached: {DAILY_REPORT_LIMIT} live reports per account per UTC day. Please try again tomorrow.")
     elif demo_mode:
         st.session_state["latest_report"] = build_demo_report(company.strip(), industry.strip(), product.strip())
     else:
@@ -947,7 +960,7 @@ if "latest_report" not in st.session_state:
     with left:
         st.markdown('<div class="sd-card"><div class="sd-card-title">How SignalDesk works</div><p class="sd-muted">One research request passes through four specialist stages. Each stage adds context before the final sales recommendation is produced.</p><div class="sd-opportunity"><b>01 &nbsp; Discover</b><br><span class="sd-muted">Generate buying-signal hypotheses to investigate.</span></div><div class="sd-opportunity"><b>02 &nbsp; Analyze</b><br><span class="sd-muted">Assess relevance to your product or service.</span></div><div class="sd-opportunity"><b>03 &nbsp; Audit</b><br><span class="sd-muted">Compare opportunities with retrieved public news records.</span></div><div class="sd-opportunity"><b>04 &nbsp; Recommend</b><br><span class="sd-muted">Create discovery questions and a suggested next action.</span></div></div>', unsafe_allow_html=True)
     with right:
-        st.markdown('<div class="sd-card"><div class="sd-card-title">Built for better prospecting</div><div class="sd-opportunity"><b>Less manual searching</b><br><span class="sd-muted">Start with a structured company brief instead of a blank page.</span></div><div class="sd-opportunity"><b>Evidence-aware research</b><br><span class="sd-muted">See when source records are missing or don’t support a claim.</span></div><div class="sd-opportunity"><b>Practical sales outputs</b><br><span class="sd-muted">Get opportunity notes, discovery questions and an outreach draft.</span></div><br><span class="sd-pill">Prototype · Work in progress</span></div>', unsafe_allow_html=True)
+        st.markdown('<div class="sd-card"><div class="sd-card-title">Built for better prospecting</div><div class="sd-opportunity"><b>Less manual searching</b><br><span class="sd-muted">Start with a structured company brief instead of a blank page.</span></div><div class="sd-opportunity"><b>Evidence-aware research</b><br><span class="sd-muted">See when source records are missing or don’t support a claim.</span></div><div class="sd-opportunity"><b>Practical sales outputs</b><br><span class="sd-muted">Get opportunity notes, discovery questions and an outreach draft.</span></div><br><span class="sd-pill">Public beta · CRM enrichment</span></div>', unsafe_allow_html=True)
 
 if "latest_report" in st.session_state:
     report = st.session_state["latest_report"]
