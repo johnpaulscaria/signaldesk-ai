@@ -325,7 +325,12 @@ def cached_ai_response(prompt, model, key_fingerprint, _api_key):
     try:
         response = client.models.generate_content(
             model=model,
-            contents=prompt
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                max_output_tokens=2500,
+                temperature=0.2
+            )
         )
     except errors.APIError as exc:
         status_code = getattr(exc, "code", None)
@@ -336,7 +341,12 @@ def cached_ai_response(prompt, model, key_fingerprint, _api_key):
             try:
                 response = client.models.generate_content(
                     model=FALLBACK_MODEL,
-                    contents=prompt
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        max_output_tokens=2500,
+                        temperature=0.2
+                    )
                 )
             except Exception as fallback_exc:
                 raise RuntimeError(
@@ -394,7 +404,7 @@ def ask_agent_json(prompt):
 # =====================================================
 
 @st.cache_data(ttl=3600, max_entries=100)
-def fetch_public_evidence(company, industry, limit=10):
+def fetch_public_evidence(company, industry, limit=6):
     """Fetch both public RSS feeds concurrently and merge unique records."""
     query = quote(f'"{company}" {industry}')
     feeds = [
@@ -406,7 +416,7 @@ def fetch_public_evidence(company, industry, limit=10):
         response = requests.get(
             url,
             headers={"User-Agent": "Mozilla/5.0 SignalDeskAI/1.0"},
-            timeout=8
+            timeout=5
         )
         response.raise_for_status()
         root = ET.fromstring(response.content)
@@ -593,12 +603,12 @@ def research_and_analyse(company, industry, product):
     Offering: {product}
 
     AGENT 1 — SIGNAL HUNTER
-    Identify five plausible buying-signal hypotheses worth investigating.
-    Do not claim these are real company events. For each include:
+    Identify the three strongest plausible buying-signal hypotheses worth investigating.
+    Keep every field concise. Do not claim these are real company events. For each include:
     signal, why_it_matters, evidence_needed, confidence.
 
     AGENT 2 — COMPANY ANALYST
-    Evaluate each signal against the offering. For each opportunity include:
+    Evaluate each signal against the offering. Return only the three strongest opportunities. Keep explanations concise. For each opportunity include:
     signal, business_implication, relevance_score (1-10),
     evidence_status (initially unverified), evidence_gap,
     next_research_action.
@@ -628,7 +638,7 @@ def verify_and_recommend(company, industry, product, analyst, sources):
     """Stage 2: preserve Evidence Auditor and Sales Strategist roles in one model call."""
     compact_sources = [
         {key: item.get(key, "") for key in ("title", "url", "published", "publisher")}
-        for item in sources[:10]
+        for item in sources[:6]
     ]
     prompt = f"""
     You are coordinating two specialist agents. Use only the supplied material.
@@ -640,7 +650,7 @@ def verify_and_recommend(company, industry, product, analyst, sources):
     COMPANY ANALYST OUTPUT:
     {json.dumps(analyst, ensure_ascii=False)}
 
-    PUBLIC NEWS RECORDS (headlines and metadata only; not full article text):
+    PUBLIC NEWS RECORDS (up to six headlines and metadata only; not full article text):
     {json.dumps(compact_sources, ensure_ascii=False)}
 
     AGENT 3 — EVIDENCE AUDITOR
