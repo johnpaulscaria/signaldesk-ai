@@ -39,6 +39,97 @@ try:
 except Exception:
     API_KEY = os.getenv("GEMINI_API_KEY", "")
 
+
+# =====================================================
+# 1A. AUTHENTICATION AND PRIVATE WORKSPACES
+# =====================================================
+try:
+    SUPABASE_URL = st.secrets["SUPABASE_URL"]
+    SUPABASE_KEY = st.secrets["SUPABASE_PUBLISHABLE_KEY"]
+except Exception:
+    st.error("Supabase is not configured yet. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to Streamlit Community Cloud → App settings → Secrets.")
+    st.stop()
+
+from supabase import create_client
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+def persist_auth_session(session):
+    st.session_state["sd_access_token"] = session.access_token
+    st.session_state["sd_refresh_token"] = session.refresh_token
+
+def current_user():
+    access = st.session_state.get("sd_access_token")
+    refresh = st.session_state.get("sd_refresh_token")
+    if not access or not refresh:
+        return None
+    try:
+        response = supabase.auth.set_session(access, refresh)
+        if response and getattr(response, "session", None):
+            persist_auth_session(response.session)
+        return supabase.auth.get_user().user
+    except Exception:
+        st.session_state.pop("sd_access_token", None)
+        st.session_state.pop("sd_refresh_token", None)
+        return None
+
+def save_report_for_user(report, user_id):
+    supabase.table("reports").insert({
+        "user_id": user_id,
+        "company": report.get("company", "Unknown"),
+        "industry": report.get("industry", ""),
+        "product_sold": report.get("product_sold", ""),
+        "status": report.get("status", "unknown"),
+        "report": report
+    }).execute()
+
+def load_user_reports():
+    return (supabase.table("reports")
+            .select("id, company, industry, product_sold, status, created_at, report")
+            .order("created_at", desc=True)
+            .limit(30)
+            .execute().data or [])
+
+user = current_user()
+if user is None:
+    st.markdown('<div class="sd-eyebrow">PRIVATE SALES INTELLIGENCE WORKSPACE</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sd-title">Welcome to SignalDesk AI</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sd-description">Create an account to keep your research private and available when you return.</div>', unsafe_allow_html=True)
+    auth_mode = st.radio("Account", ["Sign in", "Create account"], horizontal=True)
+    with st.form("signaldesk_auth_form"):
+        email = st.text_input("Email address")
+        password = st.text_input("Password", type="password")
+        auth_submit = st.form_submit_button(auth_mode, type="primary", use_container_width=True)
+    if auth_submit:
+        try:
+            if auth_mode == "Create account":
+                result = supabase.auth.sign_up({"email": email.strip(), "password": password})
+                if getattr(result, "session", None):
+                    persist_auth_session(result.session)
+                    st.success("Account created. You are signed in.")
+                    st.rerun()
+                else:
+                    st.success("Account created. Check your email for the confirmation link, then return here to sign in.")
+            else:
+                result = supabase.auth.sign_in_with_password({"email": email.strip(), "password": password})
+                if result.session:
+                    persist_auth_session(result.session)
+                    st.rerun()
+        except Exception as exc:
+            st.error(f"Authentication failed: {exc}")
+    st.caption("Each account has its own private reports. Passwords are handled by Supabase Auth.")
+    st.stop()
+
+with st.sidebar:
+    st.caption(f"Signed in as {user.email or 'SignalDesk user'}")
+    if st.button("Sign out", use_container_width=True):
+        try:
+            supabase.auth.sign_out()
+        finally:
+            st.session_state.pop("sd_access_token", None)
+            st.session_state.pop("sd_refresh_token", None)
+            st.session_state.pop("latest_report", None)
+            st.rerun()
+
 # Custom visual system
 st.markdown("""
 <style>
@@ -660,6 +751,15 @@ if submitted:
         st.session_state["latest_report"] = build_demo_report(company.strip(), industry.strip(), product.strip())
     else:
         st.session_state["latest_report"] = run_signaldesk(company.strip(), industry.strip(), product.strip())
+
+    saved_report = st.session_state.get("latest_report", {})
+    if saved_report.get("status") in ("completed", "demo") and not st.session_state.get("_saved_current_report"):
+        try:
+            save_report_for_user(saved_report, user.id)
+            st.session_state["_saved_current_report"] = True
+            st.toast("Report saved to your private workspace.")
+        except Exception as exc:
+            st.warning(f"Report ran, but could not be saved: {exc}")
 
 if "latest_report" not in st.session_state:
     st.markdown("### Your research workspace")
